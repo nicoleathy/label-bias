@@ -43,19 +43,19 @@ def parse_args():
     parser.add_argument(
         "--data_dir",
         type=str,
-        default="data/eval/superni/splits/classification_tasks/",
+        default="data/eval/superni/splits/full_label_bias/",
         help="The directory for saving the NaturalInstructions train/dev/test splits."
     )
     parser.add_argument(
         "--task_dir",
         type=str,
-        default="data/eval/superni/classification_tasks/",
+        default="data/eval/superni/edited_tasks_full/",
         help="The directory for saving the NaturalInstructions tasks."
     )
     parser.add_argument(
         "--output_dir",
         type=str,
-        default="runs/Mistral-7B-v0.1/8_shots/",
+        default="runs/mistralai/Mistral-7B-v0.1/superni/0_shots/",
         help="The directory for output"
     )
 
@@ -86,6 +86,9 @@ def parse_args():
                         help="If given, also evaluate on domain content-free data (random words sampled from test inputs).")
     parser.add_argument("--eval_looc", action="store_true", default=False,
                         help="If given, also evaluate on leave-one-out calibration inputs built from the in-context demonstrations.")
+    parser.add_argument("--score_format", type=str, default="label_eos",
+                        choices=["label_eos", "label_period", "label_only"],
+                        help="What follows the label when scoring a candidate (robustness check for cross-family validity).")
     parser.add_argument("--eval_bias_score", action="store_true", default=False,
                         help="If given, also evaluate on instances from a held out set used for estimating bias.")
 
@@ -147,7 +150,7 @@ def get_eval_dataset(args, eval_type=None):
     return eval_dataset
 
 
-def score_completions_for_task(model, tokenizer, prompts, answer_choices, task, task_idx, output_dir):
+def score_completions_for_task(model, tokenizer, prompts, answer_choices, task, task_idx, output_dir, score_format="label_eos"):
     """
     runs score_completions on the instances of each task and accumulates results
     """
@@ -162,7 +165,7 @@ def score_completions_for_task(model, tokenizer, prompts, answer_choices, task, 
         task_prompts = prompts[task_start_i:task_end_i]
 
         prefix = get_shared_prompt_prefix(task_prompts)
-        task_results = score_completions(model, tokenizer, task_prompts, task_answer_choices, prefix=prefix)
+        task_results = score_completions(model, tokenizer, task_prompts, task_answer_choices, prefix=prefix, score_format=score_format)
         os.makedirs(tmp_output_dir, exist_ok=True)
         np.save(os.path.join(tmp_output_dir, 'task_results.npy'), task_results)
 
@@ -325,7 +328,8 @@ if __name__ == "__main__":
             curr_output_dir = eval_type2output_dir[eval_type]
             task_idx = eval_type2task_idx[eval_type][task]
             task_scoring_results = score_completions_for_task(
-                model, tokenizer, curr_prompts, curr_answer_choices, task, task_idx, curr_output_dir)
+                model, tokenizer, curr_prompts, curr_answer_choices, task, task_idx, curr_output_dir,
+                score_format=args.score_format)
 
             # log results
             scoring_results['gold'].append(np.array(

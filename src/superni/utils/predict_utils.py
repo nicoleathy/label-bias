@@ -9,7 +9,7 @@ def get_shared_prompt_prefix(prompts):
     return prefix
 
 
-def encode_with_prompt_completion_format(example, tokenizer, max_seq_length):
+def encode_with_prompt_completion_format(example, tokenizer, max_seq_length, score_format="label_eos"):
     '''
     Here we assume each example has 'prompt' and 'completion' fields.
     We concatenate prompt and completion and tokenize them together because otherwise prompt will be padded/trancated
@@ -20,7 +20,18 @@ def encode_with_prompt_completion_format(example, tokenizer, max_seq_length):
         example_text = example['prompt'] + ' ' + example['completion']
     else:
         example_text = example['prompt'] + example['completion']
-    example_text = example_text + tokenizer.eos_token
+    # score_format controls what is appended after the label:
+    #   label_eos    (original behaviour) label + EOS token
+    #   label_period label + "." to match how demonstrations are written by
+    #                DataCollatorForNI (which appends "." to demo outputs)
+    #   label_only   label alone, no EOS
+    if score_format == "label_eos":
+        example_text = example_text + tokenizer.eos_token
+    elif score_format == "label_period":
+        if example_text[-1] not in ".!?":
+            example_text = example_text + "."
+    elif score_format != "label_only":
+        raise ValueError(f"unknown score_format {score_format}")
     tokenized_example = tokenizer(example_text, return_tensors='pt', max_length=max_seq_length, truncation=True)
     input_ids = tokenized_example.input_ids
     labels = input_ids.clone()
@@ -36,7 +47,7 @@ def encode_with_prompt_completion_format(example, tokenizer, max_seq_length):
 
 
 @torch.no_grad()
-def score_completions(model, tokenizer, prompts, answer_choices, prefix=None, disable_tqdm=False):
+def score_completions(model, tokenizer, prompts, answer_choices, prefix=None, disable_tqdm=False, score_format="label_eos"):
     '''
     Each scoring example is a dict, which contains the following keys:
     - prompt: the prompt to score
@@ -52,7 +63,7 @@ def score_completions(model, tokenizer, prompts, answer_choices, prefix=None, di
     unrolled_examples = list()
     for prompt, completions in zip(prompts, answer_choices):
         if isinstance(prompt, list):
-            prompt = list[0]
+            prompt = prompt[0]
         example_inputs = list()
         for completion in completions:
             example_inputs.append({
@@ -68,7 +79,8 @@ def score_completions(model, tokenizer, prompts, answer_choices, prefix=None, di
         prefix_input_ids = prefix_encoding.input_ids.cuda()
         prefix_output = model(input_ids=prefix_input_ids, use_cache=True)
         past_key_values = prefix_output.past_key_values
-        len_prefix = past_key_values[0][0].shape[2]
+        # newer transformers return a mutable DynamicCache; older ones a tuple
+        len_prefix = past_key_values.get_seq_length() if hasattr(past_key_values, 'get_seq_length') else past_key_values[0][0].shape[2]
 
     results = list()
     # currently doesn't support batching, as we use the loss returned by the model to score each completion.
@@ -76,7 +88,7 @@ def score_completions(model, tokenizer, prompts, answer_choices, prefix=None, di
         example_result = dict()
         for prompt_completion_pair in unrolled_example:
             curr_label = prompt_completion_pair['completion']
-            encoded_example = encode_with_prompt_completion_format(prompt_completion_pair, tokenizer, max_seq_length=None)
+            encoded_example = encode_with_prompt_completion_format(prompt_completion_pair, tokenizer, max_seq_length=None, score_format=score_format)
             # unsqueeze the batch dimension
             if use_preencoded_prefix:
                 final_encoded_example = dict()
@@ -86,6 +98,9 @@ def score_completions(model, tokenizer, prompts, answer_choices, prefix=None, di
                     else:
                         final_encoded_example[key] = value.unsqueeze(0).cuda()
                 outputs = model(**final_encoded_example, past_key_values=past_key_values)
+                # DynamicCache grows in place on every call; cut it back to the shared prefix
+                if hasattr(past_key_values, 'crop'):
+                    past_key_values.crop(len_prefix)
             else:
                 for key, value in encoded_example.items():
                     encoded_example[key] = value.unsqueeze(0).cuda()

@@ -1,9 +1,8 @@
-# Python 3.11. Versions marked == are the ones reported in the paper.
-torch==2.4.*
-transformers==4.46.*
-accelerate>=0.26.0
-datasets>=2.14,<4.0   # the Super-NI loader is a dataset script; datasets 4.x removed script support
-huggingface_hub
+# Main runs used torch 2.4 + transformers 4.46 and torch 2.x + transformers 4.51
+torch
+transformers
+accelerate
+datasets
 sentencepiece
 protobuf
 numpy
@@ -11,4 +10,4 @@ pandas
 scipy
 scikit-learn
 tqdm
-matplotlib   # analysis/make_figures.py only
+matplotlib

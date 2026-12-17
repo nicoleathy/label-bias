@@ -1,138 +1,74 @@
-"""Reproduce Figure 1 (win rate by label-space size) and Figure 2 (winner grid).
+"""Figures 1 and 2 from the CSVs written by controlled_coverage.py and budget_sweep.py.
 
-Usage (from the repository root):
-    python analysis/make_figures.py
-
-Writes figures/fig_win_rate_by_labelspace.{pdf,png} and figures/fig_winner_grid.{pdf,png},
-plus the underlying numbers as CSV.
+Usage:
+  python -m analysis.make_figures --controlled results/controlled --budget results/budget --out_dir results/figures
 """
-import matplotlib
+import argparse
+import os
 
+import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
-import numpy as np
 import pandas as pd
-from matplotlib.patches import Patch
 
-from make_tables import MODELS, ROOT, coverage, load_results, load_task_info  # noqa: E402
-
-OUT = ROOT / "figures"
-K_SHOTS = 8
-BINS = [(2, 2, "$K{=}2$"), (3, 5, "$K{=}3$–$5$"), (6, 8, "$K{=}6$–$8$"), (9, 999, r"$K{\geq}9$")]
-COLORS = {"Ori.": "0.78", "CC": "#6A8CAF", "DCC": "#7FA87F", "LOOC": "#8B3A3A"}
-F1_COLS = {"Ori.": "macro_f1", "CC": "cc_macro_f1", "DCC": "dc_macro_f1", "LOOC": "looc_macro_f1"}
-SHORT = {m: m.replace("-Instruct", "-Ins").replace("DeepSeek-R1-Distill-", "DS-") for m in MODELS}
-
+LOOC_COLOUR, OTHER_COLOUR = "#C0392B", "0.5"
 plt.rcParams.update({
-    "pdf.fonttype": 42, "ps.fonttype": 42,
-    "font.family": "serif", "font.serif": ["Times New Roman", "Times", "DejaVu Serif"],
-    "font.size": 8, "axes.labelsize": 8, "xtick.labelsize": 7,
-    "ytick.labelsize": 7, "legend.fontsize": 7,
+    "font.family": "DejaVu Sans", "font.size": 9, "axes.labelsize": 9,
+    "xtick.labelsize": 7, "ytick.labelsize": 7,
+    "axes.spines.top": False, "axes.spines.right": False,
+    "savefig.dpi": 400, "savefig.bbox": "tight",
 })
 
 
-def long_results(info):
-    frames = []
-    for model, d in load_results("k8").items():
-        d = d.copy()
-        d["Model"] = model
-        frames.append(d)
-    res = pd.concat(frames)
-    res["tid"] = res.index
-    return res.merge(info[["K", "cov"]], left_on="tid", right_index=True)
+def figure1(path_csv, out_png):
+    s = pd.read_csv(path_csv)
+    s = s[s.draws == "pooled"].set_index("quantity")
+    methods = [("ori", "Ori."), ("cc", "CC"), ("dcc", "DCC"), ("bc", "BC"), ("looc", "LOOC")]
+    fig, ax = plt.subplots(figsize=(3.1, 2.4))
+    ax.axvspan(-0.45, 3.45, color="0.93", lw=0, zorder=0)
+    for i, (m, _) in enumerate(methods):
+        mu, lo, hi = s.loc[m, "mean"], s.loc[m, "ci_low"], s.loc[m, "ci_high"]
+        c, ms, lw = (LOOC_COLOUR, 5, 1.2) if m == "looc" else (OTHER_COLOUR, 3.5, 1.0)
+        ax.errorbar(i, mu, yerr=[[mu - lo], [hi - mu]], fmt="o", color=c, ms=ms, capsize=0, lw=lw, zorder=3)
+    ax.axhline(0, color="0.6", lw=0.6, zorder=1)
+    ax.text(1.5, 1.18, "Other methods", ha="center", color="0.4", fontsize=7)
+    ax.set_xticks(range(len(methods))); ax.set_xticklabels([l for _, l in methods]); ax.set_xlim(-0.5, 4.5)
+    ax.set_ylim(-2.4, 1.4)
+    ax.set_ylabel("Δ Macro-F1 (points)")
+    ax.set_xlabel(f"{int(s.loc['looc', 'n_tasks'])} tasks × 4 models × 2 draws")
+    fig.savefig(out_png); plt.close(fig)
 
 
-def figure1(res):
-    """Share of task-model pairs where each setting has the best Macro-F1 (ties split)."""
-    cols = list(F1_COLS.values())
-    is_win = res[cols].eq(res[cols].max(axis=1), axis=0)
-    share = is_win.div(is_win.sum(axis=1), axis=0)
-    share.columns = list(F1_COLS)
-
-    rows, counts, covs = [], [], []
-    for lo, hi, _ in BINS:
-        mask = (res.K >= lo) & (res.K <= hi)
-        rows.append([100 * share.loc[mask, m].mean() for m in F1_COLS])
-        counts.append(res.loc[mask, "tid"].nunique())
-        covs.append(100 * res.loc[mask].drop_duplicates("tid")["cov"].mean())
-    W = np.array(rows)
-    pd.DataFrame(W, columns=list(F1_COLS), index=[b[2] for b in BINS]).assign(
-        n_tasks=counts, coverage_pct=covs).to_csv(OUT / "win_rate_by_labelspace.csv")
-
-    fig, ax = plt.subplots(figsize=(3.3, 2.5))
-    x, w = np.arange(len(BINS)), 0.2
-    for i, m in enumerate(F1_COLS):
-        bars = ax.bar(x + (i - 1.5) * w, W[:, i], w, label=m, color=COLORS[m], linewidth=0, zorder=3)
-        if m == "LOOC":
-            for b, v in zip(bars, W[:, i]):
-                ax.annotate(f"{v:.0f}", (b.get_x() + b.get_width() / 2, v), textcoords="offset points",
-                            xytext=(0, 2), ha="center", fontsize=6, color=COLORS[m])
-    ax.axvline(1.5, color="0.45", lw=0.8, ls=":", zorder=2)
-    ax.text(1.55, 96, f"$k={K_SHOTS}$ demos rarely\ncover all labels", fontsize=6, color="0.35",
-            va="top", ha="left")
+def figure2(path_csv, out_png):
+    r = pd.read_csv(path_csv)
+    P = r.pivot(index="labels_added", columns="method", values="mean")
+    x = P.index.values
+    others = P[["ori", "cc", "dcc", "bc"]]
+    L = r[r.method == "looc"].sort_values("labels_added")
+    fig, ax = plt.subplots(figsize=(3.1, 2.4))
+    ax.fill_between(x, others.min(axis=1), others.max(axis=1), color="0.85", lw=0, zorder=1)
+    ax.plot(x, others.mean(axis=1), color=OTHER_COLOUR, lw=1.2, marker="o", ms=3.5, zorder=2)
+    ax.errorbar(x, L["mean"], yerr=[L["mean"] - L.ci_low, L.ci_high - L["mean"]], fmt="o-",
+                color=LOOC_COLOUR, ms=5, lw=1.8, elinewidth=1.2, capsize=0, zorder=3)
+    ax.axhline(0, color="0.6", lw=0.6, zorder=0)
+    ax.text(x[-1] + 0.12, L["mean"].values[-1], "LOOC", color=LOOC_COLOUR, va="center", fontsize=8)
+    ax.text(x[-1] + 0.12, others.mean(axis=1).values[-1], "Other\nmethods", color="0.4", va="center",
+            fontsize=7, linespacing=0.9)
     ax.set_xticks(x)
-    ax.set_xticklabels([f"{b[2]}\n$n$={n}\ncov. {c:.0f}%" for b, n, c in zip(BINS, counts, covs)])
-    ax.set_ylabel("Win rate (% of task-model pairs)")
-    ax.set_ylim(0, 100)
-    ax.set_yticks([0, 25, 50, 75, 100])
-    ax.grid(axis="y", color="0.9", lw=0.5, zorder=0)
-    ax.legend(frameon=False, ncol=4, loc="upper center", bbox_to_anchor=(0.5, 1.15),
-              handlelength=1.0, columnspacing=0.9)
-    ax.spines[["top", "right"]].set_visible(False)
-    for ext in ("pdf", "png"):
-        fig.savefig(OUT / f"fig_win_rate_by_labelspace.{ext}", bbox_inches="tight", dpi=300)
-    plt.close(fig)
-
-
-def figure2(res):
-    """Best calibration method per model and K group, with margin over the runner-up."""
-    methods = ["CC", "DCC", "LOOC"]
-    winner = np.empty((len(MODELS), len(BINS)), dtype=object)
-    margin = np.zeros((len(MODELS), len(BINS)))
-    counts = []
-    for j, (lo, hi, _) in enumerate(BINS):
-        sub = res[(res.K >= lo) & (res.K <= hi)]
-        counts.append(sub.tid.nunique())
-        for i, model in enumerate(MODELS):
-            d = sub[sub.Model == model]
-            means = {m: 100 * d[F1_COLS[m]].mean() for m in methods}
-            rank = sorted(means, key=means.get, reverse=True)
-            winner[i, j], margin[i, j] = rank[0], means[rank[0]] - means[rank[1]]
-    pd.DataFrame(winner, index=MODELS, columns=[b[2] for b in BINS]).to_csv(OUT / "winner_grid.csv")
-
-    fig, ax = plt.subplots(figsize=(3.3, 3.0))
-    for i in range(len(MODELS)):
-        for j in range(len(BINS)):
-            ax.add_patch(plt.Rectangle((j - .5, i - .5), 1, 1, facecolor=COLORS[winner[i, j]],
-                                       edgecolor="white", linewidth=1.2, zorder=2))
-            ax.text(j, i, f"{margin[i, j]:.1f}", ha="center", va="center", fontsize=6, color="white", zorder=3)
-    ax.set_xlim(-.5, len(BINS) - .5)
-    ax.set_ylim(len(MODELS) - .5, -.5)
-    ax.set_xticks(range(len(BINS)))
-    ax.set_xticklabels([f"{b[2]}\n$n$={n}" for b, n in zip(BINS, counts)])
-    ax.set_yticks(range(len(MODELS)))
-    ax.set_yticklabels([SHORT[m] for m in MODELS])
-    ax.xaxis.set_ticks_position("top")
-    ax.tick_params(length=0)
-    for s in ax.spines.values():
-        s.set_visible(False)
-    ax.legend(handles=[Patch(facecolor=COLORS[m], label=m) for m in methods], frameon=False, ncol=3,
-              loc="upper center", bbox_to_anchor=(0.5, -0.04), handlelength=1.0, columnspacing=1.2)
-    for ext in ("pdf", "png"):
-        fig.savefig(OUT / f"fig_winner_grid.{ext}", bbox_inches="tight", dpi=300)
-    plt.close(fig)
-
-
-def main():
-    OUT.mkdir(exist_ok=True)
-    info = load_task_info()
-    rng_info = info.copy()
-    rng_info["cov"] = coverage(info, verbose=False)
-    res = long_results(rng_info)
-    figure1(res)
-    figure2(res)
-    print(f"Figures written to {OUT}")
+    ax.set_xticklabels([f"{'3+' if v == 3 else v}\nn={n}" for v, n in zip(x, L.n_tasks.values)])
+    ax.set_xlim(-0.3, 3.75)
+    ax.set_xlabel("Missing labels added by going from $k$=4 to $k$=16")
+    ax.set_ylabel("Δ Macro-F1 (points)")
+    fig.savefig(out_png); plt.close(fig)
 
 
 if __name__ == "__main__":
-    main()
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--controlled", default="results/controlled")
+    ap.add_argument("--budget", default="results/budget")
+    ap.add_argument("--out_dir", default="results/figures")
+    a = ap.parse_args()
+    os.makedirs(a.out_dir, exist_ok=True)
+    figure1(os.path.join(a.controlled, "removal_effect.csv"), os.path.join(a.out_dir, "fig_coverage_removal.png"))
+    figure2(os.path.join(a.budget, "gain_by_labels_added.csv"), os.path.join(a.out_dir, "fig_coverage_budget.png"))
+    print("saved figures to", a.out_dir)
