@@ -1,4 +1,4 @@
-# When Does Calibration Work for LLMs? Label Coverage and Label Bias
+# When Does Calibration Work for LLMs? Understanding Label Bias in Large Language Models
 
 Code for the paper *When Does Calibration Work for LLMs? Understanding Label
 Bias in Large Language Models* (anonymous submission).
