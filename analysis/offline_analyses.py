@@ -136,6 +136,15 @@ def main():
             n, mu, lo, hi = bootstrap_mean((s[st] - s.looc).groupby(s.task).mean(), a.n_boot)
             out.append({"strategy": st, "g": g, "n_tasks": n, "minus_always_looc": mu, "ci_low": lo, "ci_high": hi})
     pd.DataFrame(out).to_csv(os.path.join(a.out_dir, "selection_vs_looc.csv"), index=False)
+    # win / tie / loss against always using LOOC, per task after averaging over models (tie: within 0.5 points)
+    out = []
+    for st in ["choose_by_coverage", "looc_fill_cc", "looc_fill_dcc"]:
+        for g, s in [("all", R)] + list(R.groupby("g")):
+            dlt = (s[st] - s.looc).groupby(s.task).mean()
+            out.append({"strategy": st, "g": g, "n_tasks": len(dlt), "win": int((dlt > 0.5).sum()),
+                        "tie": int((dlt.abs() <= 0.5).sum()), "loss": int((dlt < -0.5).sum())})
+    pd.DataFrame(out).to_csv(os.path.join(a.out_dir, "selection_win_tie_loss.csv"), index=False)
+    print("\nwin/tie/loss vs always LOOC:\n", pd.DataFrame(out))
     R.to_csv(os.path.join(a.out_dir, "per_task_offline.csv"), index=False)
 
     # Table 4

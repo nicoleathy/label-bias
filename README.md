@@ -67,9 +67,11 @@ bash scripts/run_analysis.sh
 | Script | Paper |
 |---|---|
 | `analysis/main_results.py` | Table 1, Table 2 (margins over the best of Ori., CC, DCC; Wilcoxon + Holm), Table 6, task-bootstrap CIs, coverage of the demonstrations, coverage at fixed K, over-prediction of missing labels |
-| `analysis/offline_analyses.py` | LOOC prior vs BC prior for missing labels, dropping a label from LOOC's prior with prompts unchanged, coverage-aware LOOC, selection rules (Table 5), BC with small and imbalanced batches (Table 4) |
+| `analysis/offline_analyses.py` | LOOC prior vs BC prior for missing labels, dropping a label from LOOC's prior with prompts unchanged, coverage-aware LOOC, selection rules (Table 5) and their win/tie/loss counts, BC with small and imbalanced batches (Table 4) |
 | `analysis/controlled_coverage.py` | Figure 1 data: change when one label is removed, per missing label, and margins by condition |
 | `analysis/budget_sweep.py` | Table 3 and Figure 2 data |
+| `analysis/selection_robustness.py` | Selection rule at each demonstration budget (k = 4, 8, 16) |
+| `analysis/bc_balance_check.py` | Choosing BC without test labels, from the predicted majority share |
 | `analysis/make_figures.py` | Figures 1 and 2 |
 
 Bootstrap intervals resample tasks (10,000 resamples, seed 0), so models
